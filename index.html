@@ -36,7 +36,7 @@
   <!-- RESULT -->
   <main id="result" class="screen">
     <label for="addressBox" class="label">Delivery address <span id="conf" class="conf"></span></label>
-    <textarea id="addressBox" rows="3" spellcheck="false" readonly aria-readonly="true" placeholder="No address recognized"></textarea>
+    <textarea id="addressBox" rows="2" spellcheck="false" readonly aria-readonly="true" placeholder="No address recognized"></textarea>
     <p id="notice" class="notice" hidden></p>
     <button id="selectBtn" class="link-btn" type="button">✂ Select the address on the photo</button>
     <div id="cropPanel" class="crop-panel" hidden>
@@ -51,13 +51,9 @@
     <div id="mapWrap" class="map-wrap">
       <iframe id="map" title="Map preview" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
     </div>
-    <div class="actions">
-      <button id="retryBtn" class="round retry" aria-label="Scan again">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.3 5.7a1 1 0 0 0-1.4 0L12 10.6 7.1 5.7a1 1 0 0 0-1.4 1.4l4.9 4.9-4.9 4.9a1 1 0 1 0 1.4 1.4l4.9-4.9 4.9 4.9a1 1 0 0 0 1.4-1.4L13.4 12l4.9-4.9a1 1 0 0 0 0-1.4Z"/></svg>
-      </button>
-      <button id="confirmBtn" class="round confirm" aria-label="Confirm and navigate">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"/></svg>
-      </button>
+    <div class="result-actions">
+      <button id="retryBtn" class="result-btn secondary" type="button">Scan again</button>
+      <button id="confirmBtn" class="result-btn primary" type="button">Open in Google Maps</button>
     </div>
   </main>
 </body>
