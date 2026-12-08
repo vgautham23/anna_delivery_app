@@ -7,7 +7,7 @@ Take a photo of a delivery bill, get the address, check it on a map, tap ✓, an
 | Part | How | Cost |
 |---|---|---|
 | Hosting | Static files (GitHub Pages / Cloudflare Pages / Netlify) | Free |
-| OCR | Tesseract.js runs **on the phone** | Free, no limits |
+| OCR | PaddleOCR and Tesseract run **on the phone** | Free, no API key |
 | Address detection | Rules in `address.js` (labels, postal codes, street words) | Free |
 | Map preview | Google Maps embed (no API key) | Free |
 | Navigation | `google.com/maps/dir/?api=1&destination=…` link | Free |
@@ -16,28 +16,38 @@ No server, no database, no API keys. Photos never leave the phone.
 
 ## Files
 - `index.html`, `styles.css`, `app.js`: UI and flow (camera → OCR → result → navigate)
+- `paddle.js`: PaddleOCR browser worker; Tesseract provides an independent reading in `app.js`
 - `layout.js`: uses word positions to split the bill into separate regions (columns/boxes), so neighbouring text never mixes into the address
 - `address.js`: picks the delivery address out of those regions. If the bill has an `Address` label, it reads from there and stops where the item list starts
 - `config.js`: **addresses to ignore** (e.g. your store's own address `796 Bloor St West`). Add more, one per line
 - `tests/`: `node tests/address.test.mjs && node tests/layout.test.mjs`
 
-## Test on your phone (same Wi-Fi)
+## Run locally
 ```sh
-python3 -m http.server 8080
-ipconfig getifaddr en0          # e.g. 192.168.1.20
+npm install
+npm run dev
 ```
-Open `http://192.168.1.20:8080` on the phone. The camera button works over plain http
-because it uses the phone's standard photo picker.
+Open the local URL printed by Vite (usually `http://localhost:5173`).
+
+The first scan downloads PaddleOCR's browser engine and English model. AnnaDelivery caches
+the app files and OCR downloads on the device for later openings; the browser may still clear
+cached files if storage is low. Tesseract's backup engine and language data load only if
+PaddleOCR misses or is unsure. Both OCR readers process the photo on the device; the bill
+image is not uploaded.
+
+When selecting an address manually, drag around the address. A yellow outlined box shows
+which part of the photo will be read, with a magnified view following your finger while dragging.
 
 ## Publish for free (GitHub Pages)
 1. Create a GitHub repo and push these files.
-2. Settings → Pages → Deploy from branch → `main` / root.
-3. Open `https://<user>.github.io/<repo>/` on the phone → browser menu → **Add to Home screen**.
+2. Build the site with `npm run build`.
+3. Publish the generated `dist/` folder using GitHub Actions or another static host.
+4. Open the published site on the phone → browser menu → **Add to Home screen**.
 
-Or drag the folder into https://app.netlify.com/drop (no account setup beyond sign-in).
+For Netlify, build with `npm run build` and publish `dist/`.
 
 ## Tips and limits
-- The first scan downloads the OCR engine and English data (about 5 MB). Later scans use the cached copy.
+- The first scan downloads the OCR engine, English model, and browser runtime. Later scans use the browser cache.
 - Fill the frame with the address label, use good light, and hold the phone steady.
 - English/Latin script only. If a scan misses, the address box can be edited and the map updates as you type.
 - If rule-based detection proves not good enough on your real bills, a paid AI step (a few cents per

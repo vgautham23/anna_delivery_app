@@ -2,21 +2,45 @@ import { extractAddressFromRegions, cleanAddressText } from './address.js';
 import { regionsFromOcr } from './layout.js';
 import { openNavigation } from './nav.js';
 import { initAnalytics, track } from './analytics.js';
+import { recognizeWithPaddle } from './paddle.js';
 
 const $ = (id) => document.getElementById(id);
 const screens = ['home', 'processing', 'result'];
 const show = (name) => screens.forEach((s) => $(s).classList.toggle('active', s === name));
+const offlineCacheReady = 'serviceWorker' in navigator
+  ? navigator.serviceWorker.register(new URL('sw.js', document.baseURI))
+      .then(() => navigator.serviceWorker.ready)
+      .catch((err) => { console.warn('Offline caching is unavailable.', err); return null; })
+  : Promise.resolve(null);
 
 let workerPromise = null;
+let tesseractScriptPromise = null;
 let progressCb = () => {};
 let photo = null; // full-colour canvas of the last photo (used for "select area")
 
-// Lazily create one reusable OCR worker. Language data (~3 MB) is cached by the
-// browser after the first load, so later scans work fast even on slow networks.
+function loadTesseractScript() {
+  if (window.Tesseract) return Promise.resolve();
+  if (!tesseractScriptPromise) {
+    tesseractScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+      script.async = true;
+      script.onload = resolve;
+      script.onerror = () => {
+        tesseractScriptPromise = null;
+        reject(new Error('Could not load the backup text reader.'));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return tesseractScriptPromise;
+}
+
+// Load the backup OCR only when PaddleOCR cannot produce a usable address.
 function getWorker() {
   if (!workerPromise) {
     workerPromise = (async () => {
-      while (!window.Tesseract) await new Promise((r) => setTimeout(r, 50));
+      await loadTesseractScript();
       return window.Tesseract.createWorker('eng', 1, { logger: (m) => progressCb(m) });
     })();
     workerPromise.catch(() => (workerPromise = null));
@@ -136,17 +160,15 @@ function updateMap() {
   }, 600);
 }
 
-function showResult(r, rawText) {
-  $('rawText').textContent = rawText.trim() || '(no text detected — try a sharper, well-lit photo)';
+function showResult(r, scanWarning = '') {
   $('addressBox').value = r.address;
-  $('recipient').textContent = r.recipient ? `For: ${r.recipient}` : '';
   const conf = $('conf');
   conf.className = `conf ${r.confidence}`;
   conf.textContent = { high: 'Confident', medium: 'Please check', low: 'Please check', none: 'Not found' }[r.confidence];
   const found = !!r.address;
-  $('notice').hidden = found;
-  $('notice').textContent =
-    'No address found. Drag a box around the address on the photo below, or type it in the box above.';
+  $('notice').hidden = found && !scanWarning;
+  $('notice').textContent = scanWarning ||
+    'No address found. Select the address on the photo below or scan the bill again.';
   $('map').src = 'about:blank';
   show('result');
   setCropMode(!found);
@@ -162,34 +184,148 @@ async function handleFile(file) {
   setProgress(5, 'Preparing image…');
 
   try {
+    const src = await loadPhoto(file);
+    await offlineCacheReady;
+    photo = src;
+    const gray = grayRegion(src);
+    let paddleResult = null;
+    let paddleRaw = '';
+    let paddleError = null;
+
+    // PaddleOCR handles the normal path by itself. The smaller Tesseract
+    // reader is loaded only when PaddleOCR misses or returns a weak result.
+    setProgress(8, 'Reading the bill on this device…');
+    try {
+      const paddleData = await recognizeWithPaddle(gray);
+      paddleRaw = paddleData.text || '';
+      paddleResult = extractAddressFromRegions(regionsFromOcr(paddleData), paddleRaw);
+      if (paddleResult.address && paddleResult.confidence !== 'low') {
+        setProgress(100, 'Done');
+        showResult(paddleResult);
+        return;
+      }
+    } catch (err) {
+      paddleError = err;
+      console.warn('PaddleOCR unavailable; trying the backup reader.', err);
+    }
+
+    // Use a larger detector image only for a miss or a weak first reading.
+    // This keeps ordinary scans lighter while preserving detail for harder bills.
+    if (!paddleError && (!paddleResult?.address || paddleResult.confidence === 'low')) {
+      setProgress(14, 'Taking a closer reading…');
+      try {
+        const closerData = await recognizeWithPaddle(gray, { maxSide: 1800 });
+        const closerRaw = closerData.text || '';
+        const closerResult = extractAddressFromRegions(regionsFromOcr(closerData), closerRaw);
+        if (closerResult.address) {
+          const differs = paddleResult?.address &&
+            paddleResult.address.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() !==
+            closerResult.address.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          paddleResult = differs ? { ...closerResult, confidence: 'low' } : closerResult;
+          paddleRaw = closerRaw;
+          if (paddleResult.confidence !== 'low') {
+            setProgress(100, 'Done');
+            showResult(paddleResult);
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('Higher-detail PaddleOCR pass failed.', err);
+      }
+    }
+
     let pass = 1;
     progressCb = (m) => {
       if (m.status === 'recognizing text') {
-        const base = pass === 1 ? 30 : 65;
-        setProgress(base + m.progress * 35, pass === 1 ? `Reading text… ${Math.round(m.progress * 100)}%` : `Looking more carefully… ${Math.round(m.progress * 100)}%`);
-      } else if (m.status && pass === 1) setProgress(10 + (m.progress || 0) * 20, 'Loading text reader (first time only)…');
+        const base = [0, 24, 55, 78][pass];
+        const label = pass === 1 ? 'Checking with backup reader…' : 'Looking for a clearer reading…';
+        setProgress(base + m.progress * 16, `${label} ${Math.round(m.progress * 100)}%`);
+      } else if (m.status && pass === 1) {
+        setProgress(12 + (m.progress || 0) * 10, 'Loading backup reader (first use only)…');
+      }
     };
-    const [src] = await Promise.all([loadPhoto(file), getWorker()]);
-    photo = src;
-    const gray = grayRegion(src);
+    setProgress(12, paddleError ? 'Starting the backup reader…' : 'Checking the uncertain address…');
+    await getWorker();
 
-    // Pass 1: normal page layout.
-    let data = await ocr(gray, 3);
-    let r = extractAddressFromRegions(regionsFromOcr(data), data.text || '');
-    let raw = data.text || '';
+    const candidates = [];
+    const confidenceRank = { high: 3, medium: 2, low: 1, none: 0 };
+    const makeCandidate = (data, passNumber) => {
+      const result = extractAddressFromRegions(regionsFromOcr(data), data.text || '');
+      return {
+        result,
+        pass: passNumber,
+        ocrConfidence: Number(data.confidence) || 0,
+        key: result.address.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(),
+      };
+    };
+    const chooseCandidate = (pool) => {
+      const votes = new Map();
+      pool.forEach((c) => votes.set(c.key, (votes.get(c.key) || 0) + 1));
+      return [...pool].sort((a, b) =>
+        (votes.get(b.key) - votes.get(a.key)) ||
+        (confidenceRank[b.result.confidence] - confidenceRank[a.result.confidence]) ||
+        ((b.result.method === 'label') - (a.result.method === 'label')) ||
+        (b.result.score - a.result.score) ||
+        (b.ocrConfidence - a.ocrConfidence) ||
+        (a.pass - b.pass)
+      )[0];
+    };
 
-    // Pass 2 (only if needed): cleaned black/white image, scattered-text mode.
-    if (!r.address) {
+    pass = 1;
+    const firstData = await ocr(gray, 3);
+    const first = makeCandidate(firstData, 1);
+    if (first.result.address) candidates.push(first);
+    const paddleCandidate = paddleResult?.address ? {
+      result: paddleResult,
+      pass: 0,
+      ocrConfidence: 0,
+      key: paddleResult.address.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(),
+    } : null;
+
+    // Retry only when Tesseract is weak, or when it disagrees with PaddleOCR.
+    const readersAgree = paddleCandidate && first.result.address && paddleCandidate.key === first.key;
+    const needSecondPass = !first.result.address ||
+      (!readersAgree && (first.result.confidence !== 'high' || !!paddleCandidate));
+    if (needSecondPass) {
       pass = 2;
-      const data2 = await ocr(binarize(gray), 11);
-      const r2 = extractAddressFromRegions(regionsFromOcr(data2), data2.text || '');
-      if (r2.address) {
-        r = r2;
-        raw = data2.text || '';
+      const secondData = await ocr(binarize(gray), 11);
+      const second = makeCandidate(secondData, 2);
+      if (second.result.address) candidates.push(second);
+
+      // A receipt is usually one text block; this layout mode can read it
+      // differently from the scattered-text pass above.
+      const tesseractBest = chooseCandidate(candidates);
+      const moreReadersAgree = paddleCandidate && tesseractBest &&
+        paddleCandidate.key === tesseractBest.key;
+      if (!tesseractBest || (!moreReadersAgree &&
+          (tesseractBest.result.confidence !== 'high' || !!paddleCandidate))) {
+        pass = 3;
+        const thirdData = await ocr(gray, 6);
+        const third = makeCandidate(thirdData, 3);
+        if (third.result.address) candidates.push(third);
       }
     }
+
+    const tesseractCandidate = chooseCandidate(candidates);
+    const readersDisagree = paddleCandidate && tesseractCandidate &&
+      paddleCandidate.key !== tesseractCandidate.key;
+    const best = readersDisagree ? paddleCandidate : (tesseractCandidate || paddleCandidate);
+    const usedBackup = !!tesseractCandidate;
+    const r = best
+      ? {
+          ...best.result,
+          ...(readersDisagree || usedBackup && (paddleError || !paddleCandidate)
+            ? { confidence: 'low' }
+            : {}),
+        }
+      : first.result;
+    const warning = readersDisagree
+      ? 'The two readers disagree about this address. Check the street name against the bill before navigating.'
+      : usedBackup && (paddleError || !paddleCandidate)
+        ? 'This address came from the backup reader. Check the street spelling before navigating.'
+        : '';
     setProgress(100, 'Done');
-    showResult(r, raw);
+    showResult(r, warning);
   } catch (err) {
     console.error(err);
     alert('Could not read the photo. Please check your internet connection (needed the first time) and try again.');
@@ -214,6 +350,7 @@ function setCropMode(on) {
     c.getContext('2d').drawImage(photo, 0, 0);
     sel = null;
     $('cropBox').hidden = true;
+    $('cropLens').hidden = true;
     $('readAreaBtn').disabled = true;
   }
 }
@@ -221,6 +358,8 @@ function setCropMode(on) {
 function setupCrop() {
   const area = $('cropArea');
   const box = $('cropBox');
+  const lens = $('cropLens');
+  const lensCanvas = $('cropLensCanvas');
   let start = null;
   const pos = (e) => {
     const r = $('cropCanvas').getBoundingClientRect();
@@ -238,9 +377,24 @@ function setupCrop() {
     const k = photo.width / a.r.width;
     sel = { x: x * k, y: y * k, w: w * k, h: h * k };
     $('readAreaBtn').disabled = w < 20 || h < 10;
+    const ctx = lensCanvas.getContext('2d');
+    const zoom = 2.5;
+    const sw = lensCanvas.width / zoom * (photo.width / b.r.width);
+    const sh = lensCanvas.height / zoom * (photo.height / b.r.height);
+    const sx = Math.max(0, Math.min(photo.width - sw, b.x * photo.width / b.r.width - sw / 2));
+    const sy = Math.max(0, Math.min(photo.height - sh, b.y * photo.height / b.r.height - sh / 2));
+    ctx.clearRect(0, 0, lensCanvas.width, lensCanvas.height);
+    ctx.drawImage(photo, sx, sy, sw, sh, 0, 0, lensCanvas.width, lensCanvas.height);
+    const lensWidth = 152, lensHeight = 104;
+    const left = Math.max(4, Math.min(area.clientWidth - lensWidth - 4, b.x - lensWidth / 2));
+    const top = b.y > lensHeight + 24 ? b.y - lensHeight - 20 : Math.min(area.clientHeight - lensHeight - 4, b.y + 20);
+    lens.style.left = `${left}px`;
+    lens.style.top = `${Math.max(4, top)}px`;
+    lens.hidden = false;
   };
   area.addEventListener('pointerdown', (e) => {
     if (!photo) return;
+    e.preventDefault();
     area.setPointerCapture(e.pointerId);
     start = pos(e);
   });
@@ -248,7 +402,9 @@ function setupCrop() {
   area.addEventListener('pointerup', (e) => {
     if (start) draw(start, pos(e));
     start = null;
+    lens.hidden = true;
   });
+  area.addEventListener('pointercancel', () => { start = null; lens.hidden = true; });
 }
 
 async function readSelectedArea() {
@@ -272,11 +428,10 @@ async function readSelectedArea() {
       $('notice').hidden = false;
       $('notice').textContent =
         'Still could not read it. The text may be handwritten or blurry — retake a closer, sharper photo, or type the address above.';
-      $('rawText').textContent = (data.text || '').trim();
       btn.disabled = false;
       return;
     }
-    showResult({ ...r, confidence: r.confidence === 'none' ? 'low' : r.confidence }, data.text || '');
+    showResult({ ...r, confidence: r.confidence === 'none' ? 'low' : r.confidence });
   } catch (err) {
     console.error(err);
     btn.textContent = 'Read selected area';
@@ -291,7 +446,6 @@ $('fileInput').addEventListener('change', (e) => {
   if (e.target.files[0]) track('camera-scan', 'Camera scan');
   handleFile(e.target.files[0]);
 });
-$('addressBox').addEventListener('input', updateMap);
 $('retryBtn').addEventListener('click', () => {
   show('home');
   $('map').src = 'about:blank';
@@ -307,6 +461,3 @@ $('readAreaBtn').addEventListener('click', () => {
 });
 initAnalytics();
 setupCrop();
-
-// Warm up the OCR engine in the background so the first scan is quicker.
-window.addEventListener('load', () => setTimeout(getWorker, 300));

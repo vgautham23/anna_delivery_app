@@ -94,6 +94,23 @@ Jane Park
     exact: '55 Harbord Street, Toronto',
   },
   {
+    name: 'Banjara receipt: delivery address only, excluding store, recipient and note',
+    text: `798 BLOOR ST W, TORONTO, ON, M6G 1L7 BANJARA INDIAN CUISINE\nDavid 4162337664\n47 Shaw St\nToronto ON M6J 2W3\n*Front door\n2026-11-25 10:21 PM #302\nServer CASHIER DAV`,
+    exact: '47 Shaw St, Toronto ON M6J 2W3',
+  },
+  {
+    name: 'Banjara receipt flattened into one OCR line',
+    text: `798 BLOOR ST W, TORONTO, ON, M6G 1L7 BANJARA INDIAN CUISINE, David, 47 Shaw St, Toronto ON M6J 2W3, *Front door`,
+    exact: '47 Shaw St, Toronto ON M6J 2W3',
+    reject: ['798 Bloor', 'BANJARA', 'David', 'Front door'],
+  },
+  {
+    name: 'Madras Masala receipt: combined field header still selects only the delivery address',
+    text: `Madras Masala\n796 Bloor St W #1, Toronto ON M6G 1L7, Canada\n6473424359\n#0206 Madras\nCustomer Phone Address\n408 Yaughan road\nNum (8) Name Subtotal\n1 x Dal Spinach\n1 x Alu Gobi\n1 x Butter Chicken\n4 x Garlic naan\n1 x Pulav Rice\nSubtotal\nTax 13%\nTotal Amount`,
+    exact: '408 Yaughan road',
+    reject: ['796 Bloor', 'Madras', 'Customer', 'Subtotal'],
+  },
+  {
     name: 'Only the store address on the bill -> nothing',
     text: `PIZZA PALACE\n796 BLOOR ST. W\nToronto, ON M6G 1L5\n2 x Coke 3.00`,
     expect: [],

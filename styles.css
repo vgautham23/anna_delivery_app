@@ -64,7 +64,8 @@ textarea {
   padding: 12px;
   resize: vertical;
 }
-textarea:focus { outline: none; border-color: var(--accent); }
+textarea[readonly] { resize: none; cursor: text; }
+textarea[readonly]:focus { outline: none; border-color: transparent; }
 
 .map-wrap { width: 100%; flex: 1 1 auto; min-height: 220px; border-radius: 12px; overflow: hidden; background: var(--card); }
 .map-wrap iframe { width: 100%; height: 100%; min-height: 220px; border: 0; display: block; }
@@ -84,8 +85,18 @@ textarea:focus { outline: none; border-color: var(--accent); }
 .link-btn { background: none; color: var(--accent); font-size: 16px; padding: 6px 0; text-align: left; }
 .small { font-size: 14px; }
 .crop-panel { display: flex; flex-direction: column; gap: 10px; }
-.crop-area { position: relative; touch-action: none; user-select: none; border-radius: 12px; overflow: hidden; }
-.crop-area canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: 60dvh; }
-.crop-box { position: absolute; border: 3px solid #facc15; background: rgba(250, 204, 21, .18); pointer-events: none; }
+.crop-area { position: relative; touch-action: none; user-select: none; border: 1px solid #6b7280; border-radius: 12px; overflow: hidden; background: #030712; }
+.crop-area > canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: 70dvh; }
+.crop-box {
+  position: absolute;
+  border: 4px solid #ffe14a;
+  outline: 2px solid #111827;
+  background: rgba(255, 225, 74, .12);
+  box-shadow: 0 0 0 9999px rgba(3, 7, 18, .46), inset 0 0 0 1px rgba(255, 255, 255, .8);
+  pointer-events: none;
+}
+.crop-box::before { content: ""; position: absolute; inset: -7px; border: 1px dashed #fff; pointer-events: none; }
+.crop-lens { position: absolute; z-index: 2; width: 152px; height: 104px; overflow: hidden; border: 3px solid #fff; outline: 2px solid #111827; border-radius: 10px; background: #111827; box-shadow: 0 8px 24px rgba(0, 0, 0, .75); pointer-events: none; }
+.crop-lens canvas { display: block; width: 100%; height: 100%; }
 .primary-btn { background: var(--accent); padding: 14px; border-radius: 12px; font-weight: 600; }
 .primary-btn:disabled { opacity: .4; }

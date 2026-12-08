@@ -11,8 +11,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="styles.css" />
-  <!-- On-device OCR (free, no API key). -->
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
+  <!-- PaddleOCR runs locally; Tesseract is loaded only as a backup. -->
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -36,16 +35,16 @@
 
   <!-- RESULT -->
   <main id="result" class="screen">
-    <p id="recipient" class="recipient"></p>
     <label for="addressBox" class="label">Delivery address <span id="conf" class="conf"></span></label>
-    <textarea id="addressBox" rows="3" spellcheck="false" placeholder="No address found — type or fix it here"></textarea>
+    <textarea id="addressBox" rows="3" spellcheck="false" readonly aria-readonly="true" placeholder="No address recognized"></textarea>
     <p id="notice" class="notice" hidden></p>
     <button id="selectBtn" class="link-btn" type="button">✂ Select the address on the photo</button>
     <div id="cropPanel" class="crop-panel" hidden>
-      <p class="hint small">Drag a box around the address with your finger</p>
-      <div id="cropArea" class="crop-area">
+      <p class="hint small">Drag around the address. The yellow outline shows what will be read; the magnified view follows your finger.</p>
+      <div id="cropArea" class="crop-area" aria-label="Photo crop area">
         <canvas id="cropCanvas"></canvas>
         <div id="cropBox" class="crop-box" hidden></div>
+        <div id="cropLens" class="crop-lens" hidden aria-hidden="true"><canvas id="cropLensCanvas" width="190" height="130"></canvas></div>
       </div>
       <button id="readAreaBtn" class="primary-btn" type="button" disabled>Read selected area</button>
     </div>
@@ -60,10 +59,6 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"/></svg>
       </button>
     </div>
-    <details class="raw">
-      <summary>Show scanned text</summary>
-      <pre id="rawText"></pre>
-    </details>
   </main>
 </body>
 </html>

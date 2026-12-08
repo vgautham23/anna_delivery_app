@@ -3,18 +3,20 @@
 import { IGNORE_ADDRESSES } from './config.js';
 
 const POSITIVE_LABEL =
-  /\b(ship(?:ping)?\s*to|deliver(?:y)?\s*(?:to|address)|consignee(?:\s*address)?|recipient|receiver|bill(?:ing)?\s*to|customer\s*address|buyer|to)\s*[:\-–]?/i;
+  /\b(ship(?:ping)?\s*to|deliver(?:y)?\s*(?:to|address)|consignee(?:\s*address)?|recipient|receiver|bill(?:ing)?\s*to|customer\s*address|buyer|to\b)\s*[:\-–]?/i;
 // "To" alone is only a label when it starts the line followed by ":" or end of line.
 const TO_ONLY = /^\s*to\b\s*[:\-–]?\s*/i;
 // "Address", "Delivery address", "Customer address", "Drop-off address" at the start of a line.
 const ADDRESS_LABEL = /^\s*(?:delivery\s*|customer\s*|drop[\s-]*off\s*|shipping\s*)?(?:address|addr\.?)\b\s*[:\-–]?\s*/i;
+// Some thermal bills print several field labels together, e.g. "Customer Phone Address".
+const ADDRESS_HEADER = /\b(?:delivery\s*)?address\b\s*[:\-–]?\s*$/i;
 
 const NEGATIVE_LABEL =
   /\b(from|sender|shipper|return\s*(?:to|address)|if\s*undelivered|seller|sold\s*by|dispatched?\s*from|origin|warehouse|registered\s*office|gstin?|pan\s*no|store|restaurant|merchant|outlet|kitchen)\b/i;
 
 // Start of the item list / order details: the address ends before this.
 const ITEM_LINE =
-  /^\s*\d+\s*[x×]\s*\S|^\s*[x×]\s*\d+\b|\d+[.,]\d{2}\s*$|^\s*(items?|order\s*(details|summary|items)?|qty|quantity|sub\s*-?\s*total|total|description|(special\s*|delivery\s*)?instructions?|notes?|payment|tip)\b/i;
+  /^\s*\d+\s*[x×]\s*\S|^\s*[x×]\s*\d+\b|\d+[.,]\d{2}\s*$|^\s*(?:num(?:ber)?|qty|quantity)\s*(?:\([^)]*\))?\s+(?:name|item|product)\b|^\s*(items?|order\s*(details|summary|items)?|qty|quantity|sub\s*-?\s*total|total|description|(special\s*|delivery\s*)?instructions?|notes?|payment|tip)\b/i;
 // Any other "Field:" line (Phone:, Buzzer:, Customer:, …)
 const FIELD_LINE = /^\s*[A-Za-z][A-Za-z .#]{1,24}:/;
 
@@ -218,15 +220,44 @@ function finalize(block, method, score = 0) {
   return { address, recipient, lines, confidence, method, score };
 }
 
+// Canadian receipts may put the restaurant address and delivery address into one
+// OCR line. Anchor each postal code to the closest preceding numbered street,
+// then prefer the last complete customer-address block. This also stops at the
+// postal code, so recipient names and delivery notes are left out.
+function canadianAddressFromReceipt(lines, ignore) {
+  const text = lines.join(', ');
+  const postal = /\b[A-Z]\d[A-Z]\s*\d[A-Z]\d\b/gi;
+  const streetStart = new RegExp(
+    `\\b\\d+[A-Z]?(?:-\\d+[A-Z]?)?\\s+(?:[A-Z0-9.'’-]+\\s+){0,5}?(?:${STREET_WORDS.source})\\b`,
+    'gi'
+  );
+  const candidates = [];
+  for (const match of text.matchAll(postal)) {
+    const postalEnd = match.index + match[0].length;
+    const beforePostal = text.slice(Math.max(0, match.index - 220), match.index);
+    const starts = [...beforePostal.matchAll(streetStart)];
+    if (!starts.length) continue;
+    const start = Math.max(0, match.index - 220) + starts[starts.length - 1].index;
+    const address = text.slice(start, postalEnd).replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, '').replace(/\s+/g, ' ');
+    if (!address || matchesIgnored(address, ignore)) continue;
+    candidates.push(address);
+  }
+  return candidates.length ? candidates[candidates.length - 1] : '';
+}
+
 export function extractAddress(text, ignore = IGNORE_ADDRESSES) {
   const lines = removeIgnored(normalizeLines(text), ignore);
+
+  const hasDeliveryLabel = lines.some((line) => ADDRESS_LABEL.test(line) || ADDRESS_HEADER.test(line) || POSITIVE_LABEL.test(line));
+  const canadianAddress = hasDeliveryLabel ? '' : canadianAddressFromReceipt(lines, ignore);
+  if (canadianAddress) return finalize([canadianAddress], 'heuristic', 8);
 
   // 1) Label-anchored: "Ship to:", "Deliver to", "Consignee", "To:" …
   const candidates = [];
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     if (!l || NEGATIVE_LABEL.test(l.split(':')[0])) continue;
-    let m = l.match(ADDRESS_LABEL) || l.match(POSITIVE_LABEL);
+    let m = l.match(ADDRESS_LABEL) || l.match(ADDRESS_HEADER) || l.match(POSITIVE_LABEL);
     let isLabel = false;
     if (m && (m[1] || '').toLowerCase() !== 'to') isLabel = true;
     else if (TO_ONLY.test(l) && (/^\s*to\s*[:\-–]/i.test(l) || /^\s*to\s*$/i.test(l))) {
