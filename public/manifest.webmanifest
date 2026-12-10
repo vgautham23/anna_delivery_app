@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "AnnaDelivery",
-  "short_name": "AnnaDelivery",
+  "name": "Route Mate",
+  "short_name": "Route Mate",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
